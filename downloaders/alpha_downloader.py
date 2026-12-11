@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 from urllib.parse import urljoin, urlparse
@@ -200,9 +201,36 @@ class AlphaDownloader:
             raise ValueError("Empty selection")
         return indices
 
+    def _get_output_filename(self, title):
+        return "{}.mp4".format(title)
+
+    def _is_file_downloaded(self, filename, expected_size=None):
+        if not os.path.isfile(filename):
+            return False
+        existing_size = os.path.getsize(filename)
+        if existing_size <= 0:
+            return False
+        if expected_size is not None and expected_size > 0:
+            return existing_size == expected_size
+        return True
+
+    def _get_remote_size(self, download_url):
+        try:
+            response = self.session.head(
+                download_url, allow_redirects=True, timeout=30
+            )
+            if response.ok and response.headers.get("content-length"):
+                size = int(response.headers["content-length"])
+                return size if size > 0 else None
+        except (requests.RequestException, ValueError):
+            pass
+        return None
+
     def select_episodes(self, episodes):
         for idx, (title, _) in enumerate(episodes):
-            print("[{}] {}".format(idx, title))
+            filename = self._get_output_filename(self._sanitize_title(title))
+            status = " [downloaded]" if self._is_file_downloaded(filename) else ""
+            print("[{}] {}{}".format(idx, title, status))
 
         while True:
             raw = input(
@@ -216,33 +244,71 @@ class AlphaDownloader:
                 print("Μη έγκυρη επιλογή | Invalid selection. Try again.")
 
     def _download_file(self, title, download_url):
-        print(title)
+        filename = self._get_output_filename(title)
 
-        response = self.session.get(download_url, stream=True, timeout=30)
-        response.raise_for_status()
-        total_size_in_bytes = int(response.headers.get("content-length", 0))
-        total_mb = total_size_in_bytes / (1024 * 1024)
-
-        print("Total Size: {:.2f} MB".format(total_mb))
-
-        block_size = 64 * 1024
-        downloaded = 0
-        filename = "{}.mp4".format(title)
-        with open(filename, "wb") as file:
-            for data in response.iter_content(block_size):
-                if not data:
-                    continue
-                file.write(data)
-                downloaded += len(data)
-                downloaded_mb = downloaded / (1024 * 1024)
-                if total_size_in_bytes:
-                    sys.stdout.write(
-                        "\rDownloaded {:.2f}/{:.2f} MB".format(downloaded_mb, total_mb)
+        remote_size = None
+        if self._is_file_downloaded(filename):
+            existing_size = os.path.getsize(filename)
+            remote_size = self._get_remote_size(download_url)
+            if remote_size is not None:
+                if existing_size == remote_size:
+                    print("Already downloaded, skipping: {}".format(filename))
+                    return
+                print(
+                    "Incomplete file found ({:.2f}/{:.2f} MB), re-downloading: {}".format(
+                        existing_size / (1024 * 1024),
+                        remote_size / (1024 * 1024),
+                        filename,
                     )
-                else:
-                    sys.stdout.write("\rDownloaded {:.2f} MB".format(downloaded_mb))
-                sys.stdout.flush()
-        print("\nSaved: {}".format(filename))
+                )
+
+        with self.session.get(download_url, stream=True, timeout=30) as response:
+            response.raise_for_status()
+            total_size_in_bytes = int(response.headers.get("content-length", 0))
+            total_mb = total_size_in_bytes / (1024 * 1024)
+
+            if remote_size is None and self._is_file_downloaded(filename):
+                existing_size = os.path.getsize(filename)
+                if total_size_in_bytes == 0 or existing_size == total_size_in_bytes:
+                    print("Already downloaded, skipping: {}".format(filename))
+                    return
+                print(
+                    "Incomplete file found ({:.2f}/{:.2f} MB), re-downloading: {}".format(
+                        existing_size / (1024 * 1024), total_mb, filename
+                    )
+                )
+
+            print(title)
+            print("Total Size: {:.2f} MB".format(total_mb))
+
+            block_size = 64 * 1024
+            downloaded = 0
+            part_filename = "{}.part".format(filename)
+            try:
+                with open(part_filename, "wb") as file:
+                    for data in response.iter_content(block_size):
+                        if not data:
+                            continue
+                        file.write(data)
+                        downloaded += len(data)
+                        downloaded_mb = downloaded / (1024 * 1024)
+                        if total_size_in_bytes:
+                            sys.stdout.write(
+                                "\rDownloaded {:.2f}/{:.2f} MB".format(
+                                    downloaded_mb, total_mb
+                                )
+                            )
+                        else:
+                            sys.stdout.write(
+                                "\rDownloaded {:.2f} MB".format(downloaded_mb)
+                            )
+                        sys.stdout.flush()
+                os.replace(part_filename, filename)
+            except BaseException:
+                if os.path.exists(part_filename):
+                    os.remove(part_filename)
+                raise
+            print("\nSaved: {}".format(filename))
 
     def download(self):
         if self.selected_episodes:

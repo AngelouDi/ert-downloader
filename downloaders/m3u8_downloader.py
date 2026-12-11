@@ -26,8 +26,15 @@ class Downloader():
         self.base_url = data["base_url"]
         self.chunklist = data["chunklist"]
         self.download_list = self.generate_download_list()
-        self.create_parts_txt()
 
+    def get_output_path(self):
+        return os.path.join(
+            os.getcwd(), "{}.mp4".format(sanitize_filename(self.title))
+        )
+
+    def is_already_downloaded(self):
+        output_path = self.get_output_path()
+        return os.path.isfile(output_path) and os.path.getsize(output_path) > 0
 
     def generate_download_list(self):
         download_list = []
@@ -48,12 +55,17 @@ class Downloader():
         # base_url = stream_data["base_url"]
         # chunklist = stream_data["chunklist"]
         # create_parts_txt(chunklist)
+        output_path = self.get_output_path()
+        if self.is_already_downloaded():
+            print("Already downloaded, skipping: {}".format(os.path.basename(output_path)))
+            return
+        self.create_parts_txt()
         print("DOWNLOADING:{}".format(self.title))
         pool = ThreadPool(5)
         pool.map(download_process, self.download_list)
         pool.close()
         pool.join()  # waiting for the downloads to complete
-        os.system(('ffmpeg -f concat -safe 0 -i download_parts/parts -acodec copy -vcodec copy "{}//{}.mp4"'.format(os.getcwd(), sanitize_filename(self.title))))
+        os.system(('ffmpeg -f concat -safe 0 -i download_parts/parts -acodec copy -vcodec copy "{}"'.format(output_path)))
         clean_junk()
 
 

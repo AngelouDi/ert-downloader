@@ -1,7 +1,9 @@
+import os
 import requests
 import re
 from bs4 import BeautifulSoup
 import json
+from pathvalidate import sanitize_filename
 
 
 class ErtflixExtractor:
@@ -37,6 +39,15 @@ class ErtflixExtractor:
         response = requests.get('https://api.app.ertflix.gr/v1/Tile/GetSeriesDetails', params=params)
         return json.loads(response.text)
 
+    def _format_episode_title(self, episode_info):
+        episode_name = re.sub(r":|/|\||\"", "-", str(episode_info["subtitle"]))
+        return "{} s{}e{} - {}".format(
+            self.title,
+            episode_info["seasonNumber"],
+            episode_info["episodeNumber"],
+            episode_name,
+        )
+
     def select_episode(self):
         episode_list = []
         i = 0
@@ -56,13 +67,27 @@ class ErtflixExtractor:
                         episode_info[info] = ""
 
                 episode_list.append(episode_info)
-                print("\t[{}] {} - {} - {}".format(i, episode_list[-1]["episodeNumber"], episode_list[-1]["subtitle"], episode_list[-1]["shortDescription"]))
+                ep_title = self._format_episode_title(episode_info)
+                ep_filename = "{}.mp4".format(sanitize_filename(ep_title))
+                status = (
+                    " [downloaded]"
+                    if os.path.isfile(ep_filename) and os.path.getsize(ep_filename) > 0
+                    else ""
+                )
+                print(
+                    "\t[{}] {} - {} - {}{}".format(
+                        i,
+                        episode_list[-1]["episodeNumber"],
+                        episode_list[-1]["subtitle"],
+                        episode_list[-1]["shortDescription"],
+                        status,
+                    )
+                )
                 i += 1
 
         selection = int(input("\nΔιαλέξτε Επεισόδιο | Select Episode\n"))
         selected_episode = episode_list[selection]
-        episode_name = re.sub(":|\/|\||\"", "-", selected_episode["subtitle"])
-        self.title = "{} s{}e{} - {}".format(self.title, selected_episode["seasonNumber"], selected_episode["episodeNumber"], episode_name)
+        self.title = self._format_episode_title(selected_episode)
         return selected_episode["codename"]
 
     def obtain_index(self):
